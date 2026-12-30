@@ -1,8 +1,15 @@
-import { AudioConfig, VideoConfig, WebcamConfig, MediaDeviceInfoOption } from '../types';
+import {
+  AudioConfig,
+  CaptureSourceMode,
+  VideoConfig,
+  VideoOutputFormat,
+  WebcamConfig,
+  MediaDeviceInfoOption,
+} from '../types';
 
 export interface CompositeStreamResult {
   recordingStream: MediaStream;
-  displayStream: MediaStream;
+  displayStream: MediaStream | null;
   micStream: MediaStream | null;
   webcamStream: MediaStream | null;
   cleanup: () => void;
@@ -11,19 +18,25 @@ export interface CompositeStreamResult {
   sourceLabel?: string;
 }
 
+export class ScreenPickerCancelledError extends Error {
+  constructor(message = 'Bạn đã đóng hộp chọn màn hình.') {
+    super(message);
+    this.name = 'ScreenPickerCancelledError';
+  }
+}
+
 /**
  * Get available audio input devices (microphones)
  */
 export async function getMicrophoneDevices(): Promise<MediaDeviceInfoOption[]> {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
-    const audioInputs = devices
+    return devices
       .filter((d) => d.kind === 'audioinput')
       .map((d, index) => ({
         deviceId: d.deviceId,
         label: d.label || `Microphone ${index + 1}`,
       }));
-    return audioInputs;
   } catch (err) {
     console.warn('Failed to enumerate audio devices:', err);
     return [];
@@ -36,60 +49,84 @@ export async function getMicrophoneDevices(): Promise<MediaDeviceInfoOption[]> {
 export async function getCameraDevices(): Promise<MediaDeviceInfoOption[]> {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
-    const videoInputs = devices
+    return devices
       .filter((d) => d.kind === 'videoinput')
       .map((d, index) => ({
         deviceId: d.deviceId,
         label: d.label || `Camera ${index + 1}`,
       }));
-    return videoInputs;
   } catch (err) {
     console.warn('Failed to enumerate video devices:', err);
     return [];
   }
 }
 
+const MP4_CANDIDATES = [
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4;codecs=h264,aac',
+  'video/mp4',
+];
+
+const WEBM_CANDIDATES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=h264,opus',
+  'video/webm',
+];
+
 /**
- * Check which output containers Chrome actually supports on this device.
- * Used to build the format picker dynamically (never offer a format that will silently fall back).
+ * Kiểm tra trình duyệt hiện tại có hỗ trợ ghi trực tiếp file MP4 không.
  */
-export function getSupportedOutputFormats(): { id: 'webm' | 'mp4'; label: string }[] {
-  const formats: { id: 'webm' | 'mp4'; label: string }[] = [];
-  if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm')) {
-    formats.push({ id: 'webm', label: 'WebM (khuyên dùng, ổn định nhất trên Chrome)' });
+export function isMp4Supported(): boolean {
+  if (typeof MediaRecorder === 'undefined') return false;
+  return MP4_CANDIDATES.some((mime) => MediaRecorder.isTypeSupported(mime));
+}
+
+/**
+ * Tự động chọn định dạng mặc định chính xác theo khả năng thực tế của trình duyệt.
+ */
+export function detectDefaultOutputFormat(): VideoOutputFormat {
+  return isMp4Supported() ? 'mp4' : 'webm';
+}
+
+/**
+ * Check which output containers the browser actually supports on this device.
+ */
+export function getSupportedOutputFormats(): { id: VideoOutputFormat; label: string; description: string }[] {
+  const formats: { id: VideoOutputFormat; label: string; description: string }[] = [];
+  if (isMp4Supported()) {
+    formats.push({
+      id: 'mp4',
+      label: 'MP4',
+      description: 'Tương thích tốt với điện thoại, Zalo, Premiere',
+    });
   }
-  if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/mp4')) {
-    formats.push({ id: 'mp4', label: 'MP4 (tương thích rộng, một số máy có thể không hỗ trợ ghi trực tiếp)' });
+  if (typeof MediaRecorder !== 'undefined' && WEBM_CANDIDATES.some((m) => MediaRecorder.isTypeSupported(m))) {
+    formats.push({
+      id: 'webm',
+      label: 'WebM',
+      description: 'Nhẹ, ổn định trên mọi trình duyệt máy tính',
+    });
   }
-  // Always guarantee at least webm as an option even if the isTypeSupported check above is stricter than reality
   if (formats.length === 0) {
-    formats.push({ id: 'webm', label: 'WebM (mặc định)' });
+    formats.push({
+      id: 'webm',
+      label: 'WebM',
+      description: 'Định dạng mặc định của trình duyệt',
+    });
   }
   return formats;
 }
 
 /**
  * Find best supported mime type for MediaRecorder, honoring the user's preferred output format.
- * Falls back gracefully (with a flag) if the requested format isn't actually supported on this browser.
  */
 export function getBestMimeType(
   preferredBitrate: string = 'high',
-  preferredFormat: 'webm' | 'mp4' = 'webm'
+  preferredFormat: VideoOutputFormat = 'webm'
 ): { mimeType: string; videoBitsPerSecond?: number; usedFallback: boolean } {
-  const webmCandidates = [
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm;codecs=h264,opus',
-    'video/webm',
-  ];
-  const mp4Candidates = [
-    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-    'video/mp4;codecs=h264,aac',
-    'video/mp4',
-  ];
-
   const orderedCandidates =
-    preferredFormat === 'mp4' ? [...mp4Candidates, ...webmCandidates] : [...webmCandidates, ...mp4Candidates];
+    preferredFormat === 'mp4' ? [...MP4_CANDIDATES, ...WEBM_CANDIDATES] : [...WEBM_CANDIDATES, ...MP4_CANDIDATES];
 
   let chosenMime = '';
   for (const mime of orderedCandidates) {
@@ -101,26 +138,26 @@ export function getBestMimeType(
 
   const usedFallback = preferredFormat === 'mp4' && !chosenMime.startsWith('video/mp4');
 
-  let bitrate = 4500000; // 4.5 Mbps for standard
-  if (preferredBitrate === 'high') bitrate = 8000000; // 8 Mbps
-  if (preferredBitrate === 'ultra') bitrate = 15000000; // 15 Mbps
+  let bitrate = 4500000;
+  if (preferredBitrate === 'high') bitrate = 8000000;
+  if (preferredBitrate === 'ultra') bitrate = 15000000;
 
   return { mimeType: chosenMime, videoBitsPerSecond: bitrate, usedFallback };
 }
 
 /**
- * Builds the composite recording stream based on user configs
+ * Builds the composite recording stream based on captureMode & user configs
  */
 export async function createRecordingStreams(
   videoConfig: VideoConfig,
   audioConfig: AudioConfig,
-  webcamConfig: WebcamConfig
+  webcamConfig: WebcamConfig,
+  captureMode: CaptureSourceMode = webcamConfig.enabled ? 'screen-webcam' : 'screen'
 ): Promise<CompositeStreamResult> {
-  let displayStream: MediaStream;
+  let displayStream: MediaStream | null = null;
   let micStream: MediaStream | null = null;
   let webcamStream: MediaStream | null = null;
 
-  // Video capture constraints
   let idealWidth = 1920;
   let idealHeight = 1080;
   if (videoConfig.resolution === '720p') {
@@ -131,38 +168,40 @@ export async function createRecordingStreams(
     idealHeight = 2160;
   }
 
-  const displayMediaOptions: DisplayMediaStreamOptions = {
-    video: {
-      frameRate: videoConfig.frameRate || 30,
-      ...(videoConfig.resolution !== 'original' ? { width: { ideal: idealWidth }, height: { ideal: idealHeight } } : {}),
-      // @ts-ignore
-      cursor: 'always',
+  let sourceLabel = 'Màn hình';
 
-	  
-    },
-    audio: audioConfig.systemAudioEnabled,
-    selfBrowserSurface: "exclude",
-  };
+  // 1. Capture Screen (unless webcam-only mode)
+  if (captureMode !== 'webcam') {
+    const displayMediaOptions: DisplayMediaStreamOptions = {
+      video: {
+        frameRate: videoConfig.frameRate || 30,
+        ...(videoConfig.resolution !== 'original' ? { width: { ideal: idealWidth }, height: { ideal: idealHeight } } : {}),
+        // @ts-ignore
+        cursor: 'always',
+      },
+      audio: audioConfig.systemAudioEnabled,
+      selfBrowserSurface: 'exclude',
+    };
 
-  // 1. Capture Screen
-  try {
-    displayStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
-  } catch (err: any) {
-    if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
-      throw new Error('Bạn đã hủy hoặc từ chối chia sẻ màn hình.');
+    try {
+      displayStream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'AbortError') {
+        throw new ScreenPickerCancelledError('Bạn đã đóng hộp chọn màn hình. Bấm "Chọn lại màn hình" để tiếp tục.');
+      }
+      throw new Error(`Không thể chia sẻ màn hình: ${err?.message || err}`);
     }
-    throw new Error(`Không thể chia sẻ màn hình: ${err?.message || err}`);
-  }
 
-  const screenVideoTrack = displayStream.getVideoTracks()[0];
-  const settings = screenVideoTrack.getSettings();
-  const sourceLabel = (settings as any).displaySurface
-    ? (settings as any).displaySurface === 'monitor'
-      ? 'Toàn màn hình'
-      : (settings as any).displaySurface === 'window'
-      ? 'Cửa sổ ứng dụng'
-      : 'Tab trình duyệt'
-    : screenVideoTrack.label || 'Màn hình';
+    const screenVideoTrack = displayStream.getVideoTracks()[0];
+    const settings = screenVideoTrack.getSettings();
+    sourceLabel = (settings as any).displaySurface
+      ? (settings as any).displaySurface === 'monitor'
+        ? 'Toàn màn hình'
+        : (settings as any).displaySurface === 'window'
+        ? 'Cửa sổ ứng dụng'
+        : 'Tab trình duyệt'
+      : screenVideoTrack.label || 'Màn hình';
+  }
 
   // 2. Capture Microphone if enabled
   if (audioConfig.micEnabled) {
@@ -182,21 +221,26 @@ export async function createRecordingStreams(
     }
   }
 
-  // 3. Capture Webcam if enabled
-  if (webcamConfig.enabled) {
+  // 3. Capture Webcam if needed ('screen-webcam' or 'webcam')
+  const needsWebcam = captureMode === 'webcam' || captureMode === 'screen-webcam';
+  if (needsWebcam) {
     try {
       const camConstraints: MediaStreamConstraints = {
         video: {
           ...(webcamConfig.deviceId ? { deviceId: { exact: webcamConfig.deviceId } } : {}),
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-          frameRate: { ideal: 30 },
+          width: { ideal: captureMode === 'webcam' ? idealWidth : 640 },
+          height: { ideal: captureMode === 'webcam' ? idealHeight : 480 },
+          frameRate: { ideal: videoConfig.frameRate || 30 },
         },
         audio: false,
       };
       webcamStream = await navigator.mediaDevices.getUserMedia(camConstraints);
     } catch (err: any) {
       console.warn('Không thể truy cập webcam:', err);
+      if (captureMode === 'webcam') {
+        if (micStream) micStream.getTracks().forEach((t) => t.stop());
+        throw new Error('Không thể mở webcam. Hãy kiểm tra quyền truy cập camera trên trình duyệt.');
+      }
     }
   }
 
@@ -208,22 +252,22 @@ export async function createRecordingStreams(
 
   try {
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    if (AudioContextClass && (audioConfig.micEnabled || audioConfig.systemAudioEnabled)) {
+    const hasSysAudio = displayStream && audioConfig.systemAudioEnabled && displayStream.getAudioTracks().length > 0;
+    const hasMicAudio = micStream && micStream.getAudioTracks().length > 0;
+
+    if (AudioContextClass && (hasSysAudio || hasMicAudio)) {
       audioContext = new AudioContextClass();
       audioDestination = audioContext.createMediaStreamDestination();
 
-      // System audio track
-      const sysAudioTracks = displayStream.getAudioTracks();
-      if (audioConfig.systemAudioEnabled && sysAudioTracks.length > 0) {
-        const sysSource = audioContext.createMediaStreamSource(new MediaStream([sysAudioTracks[0]]));
+      if (hasSysAudio && displayStream) {
+        const sysSource = audioContext.createMediaStreamSource(new MediaStream([displayStream.getAudioTracks()[0]]));
         const sysGain = audioContext.createGain();
         sysGain.gain.value = 1.0;
         sysSource.connect(sysGain);
         sysGain.connect(audioDestination);
       }
 
-      // Mic audio track
-      if (micStream && micStream.getAudioTracks().length > 0) {
+      if (hasMicAudio && micStream) {
         const micSource = audioContext.createMediaStreamSource(micStream);
         const micGain = audioContext.createGain();
         micGain.gain.value = audioConfig.micVolume ?? 1.0;
@@ -252,13 +296,58 @@ export async function createRecordingStreams(
     return Math.min(100, Math.round((avg / 255) * 100 * 1.5));
   };
 
-  // 5. Compose Video (Direct Screen Track or Canvas Compositor if Webcam PiP is active)
+  // 5. Compose Video
   let recordingStream: MediaStream;
   let animFrameId: number | null = null;
   let canvas: HTMLCanvasElement | undefined;
 
-  if (webcamConfig.enabled && webcamStream && webcamStream.getVideoTracks().length > 0) {
-    // Create canvas compositor for Webcam PiP overlay
+  if (captureMode === 'webcam' && webcamStream) {
+    sourceLabel = 'Webcam';
+    if (webcamConfig.mirrored) {
+      canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const camVideo = document.createElement('video');
+      camVideo.srcObject = webcamStream;
+      camVideo.muted = true;
+      camVideo.playsInline = true;
+      camVideo.play().catch(() => {});
+
+      await new Promise<void>((resolve) => {
+        if (camVideo.readyState >= 2) resolve();
+        else {
+          camVideo.onloadedmetadata = () => resolve();
+          setTimeout(resolve, 800);
+        }
+      });
+
+      canvas.width = camVideo.videoWidth || idealWidth;
+      canvas.height = camVideo.videoHeight || idealHeight;
+
+      const drawCamFrame = () => {
+        if (!ctx || !canvas) return;
+        ctx.save();
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(camVideo, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        animFrameId = requestAnimationFrame(drawCamFrame);
+      };
+      animFrameId = requestAnimationFrame(drawCamFrame);
+
+      const canvasStream = canvas.captureStream(videoConfig.frameRate || 30);
+      recordingStream = new MediaStream();
+      canvasStream.getVideoTracks().forEach((track) => recordingStream.addTrack(track));
+    } else {
+      recordingStream = new MediaStream();
+      webcamStream.getVideoTracks().forEach((track) => recordingStream.addTrack(track));
+    }
+  } else if (
+    captureMode === 'screen-webcam' &&
+    displayStream &&
+    webcamStream &&
+    webcamStream.getVideoTracks().length > 0
+  ) {
+    sourceLabel = `${sourceLabel} + Webcam`;
     canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { alpha: false });
 
@@ -272,13 +361,12 @@ export async function createRecordingStreams(
     camVideo.muted = true;
     camVideo.play().catch(() => {});
 
-    // Wait for screen video dimensions
     await new Promise<void>((resolve) => {
       if (screenVideo.readyState >= 2) {
         resolve();
       } else {
         screenVideo.onloadedmetadata = () => resolve();
-        setTimeout(resolve, 800); // fallback timeout
+        setTimeout(resolve, 800);
       }
     });
 
@@ -288,18 +376,15 @@ export async function createRecordingStreams(
     canvas.height = vHeight;
 
     const drawFrame = () => {
-      if (!ctx) return;
-
-      // Draw screen
+      if (!ctx || !canvas) return;
       ctx.drawImage(screenVideo, 0, 0, canvas.width, canvas.height);
 
-      // Draw Webcam PiP
       if (camVideo.readyState >= 2) {
-        let pipWidth = canvas.width * 0.22; // 22% of screen width
+        let pipWidth = canvas.width * 0.22;
         if (webcamConfig.size === 'small') pipWidth = canvas.width * 0.16;
         if (webcamConfig.size === 'large') pipWidth = canvas.width * 0.28;
 
-        const pipHeight = (pipWidth * 3) / 4; // 4:3 aspect ratio
+        const pipHeight = (pipWidth * 3) / 4;
         const margin = 28;
 
         let posX = canvas.width - pipWidth - margin;
@@ -318,8 +403,6 @@ export async function createRecordingStreams(
 
         ctx.save();
         ctx.globalAlpha = webcamConfig.opacity || 1.0;
-
-        // Shadow & Border
         ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
         ctx.shadowBlur = 16;
         ctx.shadowOffsetX = 0;
@@ -342,7 +425,6 @@ export async function createRecordingStreams(
 
           ctx.drawImage(camVideo, posX, posY, radius * 2, radius * 2);
 
-          // Border stroke
           ctx.restore();
           ctx.save();
           ctx.strokeStyle = '#ffffff';
@@ -351,7 +433,6 @@ export async function createRecordingStreams(
           ctx.arc(centerX, centerY, radius - 2, 0, Math.PI * 2);
           ctx.stroke();
         } else {
-          // Rounded Rectangle
           const radius = webcamConfig.shape === 'square' ? 0 : 16;
           ctx.beginPath();
           ctx.roundRect(posX, posY, pipWidth, pipHeight, radius);
@@ -365,7 +446,6 @@ export async function createRecordingStreams(
 
           ctx.drawImage(camVideo, posX, posY, pipWidth, pipHeight);
 
-          // Border stroke
           ctx.restore();
           ctx.save();
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
@@ -384,21 +464,19 @@ export async function createRecordingStreams(
     animFrameId = requestAnimationFrame(drawFrame);
     const canvasStream = canvas.captureStream(videoConfig.frameRate || 30);
     recordingStream = new MediaStream();
-
-    // Add composed video track
     canvasStream.getVideoTracks().forEach((track) => recordingStream.addTrack(track));
   } else {
-    // Pure Direct screen recording (no compositing overhead)
     recordingStream = new MediaStream();
-    displayStream.getVideoTracks().forEach((track) => recordingStream.addTrack(track));
+    if (displayStream) {
+      displayStream.getVideoTracks().forEach((track) => recordingStream.addTrack(track));
+    }
   }
 
   // 6. Attach Audio Tracks to recording stream
   if (audioDestination && audioDestination.stream.getAudioTracks().length > 0) {
     audioDestination.stream.getAudioTracks().forEach((t) => recordingStream.addTrack(t));
   } else {
-    // Fallback direct audio track attachment if AudioContext was unavailable
-    if (audioConfig.systemAudioEnabled) {
+    if (displayStream && audioConfig.systemAudioEnabled) {
       displayStream.getAudioTracks().forEach((t) => recordingStream.addTrack(t));
     }
     if (micStream) {
@@ -406,9 +484,8 @@ export async function createRecordingStreams(
     }
   }
 
-  // Cleanup handler
   const cleanup = () => {
-    recordingStream.getTracks().forEach(track => track.stop());
+    recordingStream.getTracks().forEach((track) => track.stop());
     if (animFrameId) {
       cancelAnimationFrame(animFrameId);
       animFrameId = null;

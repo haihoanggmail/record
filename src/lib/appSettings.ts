@@ -1,6 +1,21 @@
 import { getDefaultDirectoryHandle } from './indexedDb';
+import {
+  AudioConfig,
+  CaptureSourceMode,
+  VideoConfig,
+  WebcamConfig,
+} from '../types';
 
 const ASK_BEFORE_SAVE_KEY = 'hachihi_recorder_ask_before_save';
+const STUDIO_PREFS_KEY = 'hachihi_recorder_studio_prefs_v2';
+
+export interface StudioPreferences {
+  captureMode: CaptureSourceMode;
+  videoConfig: VideoConfig;
+  audioConfig: AudioConfig;
+  webcamConfig: WebcamConfig;
+  limitMinutes: number;
+}
 
 /**
  * true  = luôn mở hộp thoại "Lưu tệp" để người dùng chọn lại nơi lưu / tên file mỗi lần lưu
@@ -19,6 +34,30 @@ export function setAskBeforeSave(value: boolean): void {
     localStorage.setItem(ASK_BEFORE_SAVE_KEY, value ? '1' : '0');
   } catch {
     // localStorage không khả dụng (chế độ ẩn danh, v.v.) - bỏ qua an toàn
+  }
+}
+
+/**
+ * Đọc cấu hình quay đã lưu trên thiết bị cho lần sử dụng sau
+ */
+export function loadStudioPreferences(): Partial<StudioPreferences> | null {
+  try {
+    const raw = localStorage.getItem(STUDIO_PREFS_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<StudioPreferences>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ghi nhớ cấu hình quay (Video, Âm thanh, Webcam, Nguồn) vào thiết bị
+ */
+export function saveStudioPreferences(prefs: StudioPreferences): void {
+  try {
+    localStorage.setItem(STUDIO_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Bỏ qua an toàn nếu bị chặn storage
   }
 }
 

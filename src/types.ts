@@ -1,5 +1,7 @@
 export type RecordingStatus = 'idle' | 'countdown' | 'recording' | 'paused' | 'finished';
 
+export type CaptureSourceMode = 'screen' | 'screen-webcam' | 'webcam';
+
 export type ScreenSourceType = 'screen' | 'window' | 'tab' | 'any';
 
 export type AppTheme = 'light' | 'dark';

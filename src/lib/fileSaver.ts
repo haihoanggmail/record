@@ -307,3 +307,12 @@ export function formatDateTime(timestamp: number): string {
     year: 'numeric',
   });
 }
+
+/**
+ * Generate default recording filename like HACHIHI_2026-12-11_14-30
+ */
+export function generateDefaultRecordingName(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `HACHIHI_${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}`;
+}
+
