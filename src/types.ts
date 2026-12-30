@@ -6,7 +6,7 @@ export type ScreenSourceType = 'screen' | 'window' | 'tab' | 'any';
 
 export type AppTheme = 'light' | 'dark';
 
-export type VideoResolution = 'original' | '1080p' | '720p' | '4k';
+export type VideoResolution = 'original' | '720p' | '1080p' | '2k' | '4k';
 export type VideoFrameRate = 30 | 60;
 export type VideoBitrate = 'standard' | 'high' | 'ultra';
 export type VideoOutputFormat = 'webm' | 'mp4';
@@ -23,6 +23,9 @@ export interface WebcamConfig {
   size: WebcamSize;
   mirrored: boolean;
   opacity: number;
+  x?: number;
+  y?: number;
+  widthRatio?: number;
 }
 
 export interface AudioConfig {

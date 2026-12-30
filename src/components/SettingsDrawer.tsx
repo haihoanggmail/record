@@ -24,8 +24,20 @@ import {
   WebcamShape,
   WebcamSize,
 } from '../types';
-import { getSupportedOutputFormats, isMp4Supported } from '../lib/streamComposer';
+import {
+  getScreenPixelDimensions,
+  getSupportedOutputFormats,
+  isMp4Supported,
+} from '../lib/streamComposer';
 import { getAskBeforeSave, setAskBeforeSave } from '../lib/appSettings';
+import {
+  clampWebcamRect,
+  computePresetPosition,
+  getPresetWidthRatio,
+  getWebcamHeightRatio,
+  nearestCornerPosition,
+  resolveWebcamRect,
+} from '../lib/webcamLayout';
 
 interface SettingsDrawerProps {
   isOpen: boolean;
@@ -85,6 +97,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
   const outputFormats = getSupportedOutputFormats();
   const mp4Available = isMp4Supported();
+  const screenDims = getScreenPixelDimensions();
 
   const stopMicTest = () => {
     if (testTimerRef.current) {
@@ -193,6 +206,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   const resolutions: { id: VideoResolution; label: string }[] = [
     { id: '720p', label: '720p HD' },
     { id: '1080p', label: '1080p Full HD' },
+    { id: '2k', label: '2K (1440p)' },
+    { id: '4k', label: '4K (2160p)' },
     { id: 'original', label: 'Gốc màn hình' },
   ];
 
@@ -311,7 +326,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
                 Độ phân giải
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {resolutions.map((res) => {
                   const active = videoConfig.resolution === res.id;
                   return (
@@ -320,7 +335,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       type="button"
                       disabled={disabled}
                       onClick={() => onVideoChange({ ...videoConfig, resolution: res.id })}
-                      className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                      className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${
                         active
                           ? 'bg-sky-600 border-sky-600 text-white'
                           : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300'
@@ -331,6 +346,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                   );
                 })}
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Màn hình hiện tại: <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{screenDims.width}×{screenDims.height}</span>. Chọn 2K hoặc 4K giúp video nét hơn trên màn hình độ phân giải cao (dung lượng file lớn hơn và phụ thuộc thiết bị).
+              </p>
             </div>
 
             {/* Tốc độ khung hình */}
@@ -583,7 +601,19 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       key={sz.id}
                       type="button"
                       disabled={disabled}
-                      onClick={() => onWebcamChange({ ...webcamConfig, size: sz.id })}
+                      onClick={() => {
+                        const nextW = getPresetWidthRatio(sz.id);
+                        const cur = resolveWebcamRect(webcamConfig);
+                        const clamped = clampWebcamRect(cur.x, cur.y, nextW, webcamConfig.shape);
+                        onWebcamChange({
+                          ...webcamConfig,
+                          size: sz.id,
+                          widthRatio: clamped.widthRatio,
+                          x: clamped.x,
+                          y: clamped.y,
+                          position: nearestCornerPosition(clamped),
+                        });
+                      }}
                       className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                         active
                           ? 'bg-sky-600 border-sky-600 text-white'
@@ -600,7 +630,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             {/* Vị trí góc */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                Vị trí trên màn hình
+                Vị trí trên màn hình (có thể kéo thả trực tiếp trên khung quay)
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {positions.map((pos) => {
@@ -610,7 +640,19 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       key={pos.id}
                       type="button"
                       disabled={disabled}
-                      onClick={() => onWebcamChange({ ...webcamConfig, position: pos.id })}
+                      onClick={() => {
+                        const cur = resolveWebcamRect(webcamConfig);
+                        const h = getWebcamHeightRatio(cur.widthRatio, webcamConfig.shape);
+                        const coords = computePresetPosition(pos.id, cur.widthRatio, h);
+                        const clamped = clampWebcamRect(coords.x, coords.y, cur.widthRatio, webcamConfig.shape);
+                        onWebcamChange({
+                          ...webcamConfig,
+                          position: pos.id,
+                          x: clamped.x,
+                          y: clamped.y,
+                          widthRatio: clamped.widthRatio,
+                        });
+                      }}
                       className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                         active
                           ? 'bg-sky-600 border-sky-600 text-white'
@@ -637,7 +679,18 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                       key={sh.id}
                       type="button"
                       disabled={disabled}
-                      onClick={() => onWebcamChange({ ...webcamConfig, shape: sh.id })}
+                      onClick={() => {
+                        const cur = resolveWebcamRect(webcamConfig);
+                        const clamped = clampWebcamRect(cur.x, cur.y, cur.widthRatio, sh.id);
+                        onWebcamChange({
+                          ...webcamConfig,
+                          shape: sh.id,
+                          x: clamped.x,
+                          y: clamped.y,
+                          widthRatio: clamped.widthRatio,
+                          position: nearestCornerPosition(clamped),
+                        });
+                      }}
                       className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                         active
                           ? 'bg-sky-600 border-sky-600 text-white'

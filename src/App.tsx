@@ -70,7 +70,7 @@ export default function App() {
   const mp4Supported = isMp4Supported();
 
   const [captureMode, setCaptureMode] = useState<CaptureSourceMode>(
-    savedPrefs?.captureMode || 'screen'
+    savedPrefs?.captureMode || 'screen-webcam'
   );
 
   const [videoConfig, setVideoConfig] = useState<VideoConfig>(() => {
@@ -102,7 +102,7 @@ export default function App() {
     enabled: false,
     deviceId: '',
     position: 'bottom-right',
-    shape: 'circle',
+    shape: 'rounded',
     size: 'medium',
     mirrored: true,
     opacity: 1.0,
@@ -233,7 +233,9 @@ export default function App() {
           microphones={microphones}
           cameras={cameras}
           onCaptureModeChange={setCaptureMode}
+          onVideoConfigChange={setVideoConfig}
           onAudioConfigChange={setAudioConfig}
+          onWebcamConfigChange={setWebcamConfig}
           onOpenSettings={handleOpenSettings}
           onRefreshDevices={refreshDevices}
           onRefreshSavedCount={refreshRecordings}
